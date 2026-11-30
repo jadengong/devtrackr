@@ -26,3 +26,11 @@ Finish with the PR link, diff summary, review outcome, CI results, and merge and
 - Flag changed queries that expose another user's records or leak their existence through counts or summaries.
 - For schema changes, look for verification that Alembic can apply the migrations to a fresh PostgreSQL database.
 - Flag writes that can report failure after partially committing a change, especially when the write and its activity log entry should succeed together.
+
+### Local branch cleanup
+
+After the PR is merged and CI passes on `main`, clean up the local PR branch in the active checkout. If the working tree is clean, switch to `main`, update it with `git pull --ff-only`, and try `git branch -d <pr-branch>`.
+
+If Git refuses deletion, the branch is checked out in another worktree, or there are local changes, leave the branch in place and report why. Use safe deletion only.
+
+A Codex Cloud chat can clean up its Cloud checkout. Report any remaining cleanup needed in the user's local checkout.
