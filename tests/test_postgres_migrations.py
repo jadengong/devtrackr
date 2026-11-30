@@ -4,9 +4,11 @@ import os
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from src.core.database import engine
 from src.main import app
+from src.models import ActivityLog
 
 pytestmark = [
     pytest.mark.integration,
@@ -88,3 +90,41 @@ def test_task_search_after_migrations():
         )
         assert absent_search.status_code == 200, absent_search.text
         assert absent_search.json()["items"] == []
+
+
+def test_task_creation_rolls_back_when_activity_insert_fails():
+    assert engine.dialect.name == "postgresql"
+
+    def invalidate_activity_description(mapper, connection, activity):
+        activity.description = None
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        credentials = {
+            "email": "rollback-smoke@example.com",
+            "password": "rollback-smoke-password",
+        }
+        registration = client.post(
+            "/auth/register", json={**credentials, "username": "rollback-smoke"}
+        )
+        assert registration.status_code == 201, registration.text
+
+        login = client.post("/auth/login", json=credentials)
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        event.listen(ActivityLog, "before_insert", invalidate_activity_description)
+        try:
+            task = client.post(
+                "/tasks", json={"title": "Rollback smoke test"}, headers=headers
+            )
+        finally:
+            event.remove(ActivityLog, "before_insert", invalidate_activity_description)
+        assert task.status_code == 500, task.text
+
+        activity = client.get("/activity", headers=headers)
+        assert activity.status_code == 200, activity.text
+        assert activity.json()["items"] == []
+
+        tasks = client.get("/tasks", headers=headers)
+        assert tasks.status_code == 200, tasks.text
+        assert tasks.json()["items"] == []

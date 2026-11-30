@@ -18,6 +18,7 @@ from ..schemas import (
     TaskUpdate,
 )
 from ..services.activity_logger import ActivityLogger
+from ..services.task_creation import create_task_with_activity
 from ..utils.pagination import create_task_cursor, get_pagination_params
 from ..utils.search_utils import (
     build_search_query,
@@ -55,30 +56,7 @@ def create_task(
     current_user: User = Depends(get_current_active_user),
 ):
     """Create a new task for the authenticated user."""
-    task = Task(
-        title=payload.title,
-        description=payload.description,
-        category=payload.category,
-        status=TaskStatus(payload.status) if payload.status else TaskStatus.todo,
-        priority=payload.priority or TaskPriority.medium,
-        due_date=payload.due_date,
-        estimated_minutes=payload.estimated_minutes,
-        actual_minutes=payload.actual_minutes,
-        owner_id=current_user.id,
-    )
-    db.add(task)
-    db.commit()
-    db.refresh(task)
-
-    # Log activity
-    ActivityLogger.log_task_created(
-        db=db,
-        user_id=current_user.id,
-        task_id=task.id,
-        task_title=task.title,
-    )
-
-    return task
+    return create_task_with_activity(db, payload, current_user.id)
 
 
 @router.get("", response_model=TaskListResponse)
