@@ -86,6 +86,8 @@ class ActivityLogger:
         task_id: int,
         task_title: str,
         changes: dict[str, Any],
+        *,
+        commit: bool = True,
     ) -> ActivityLog:
         """Log task updates."""
         changed_fields = list(changes.keys())
@@ -101,6 +103,7 @@ class ActivityLogger:
                 "changed_fields": changed_fields,
                 "changes": changes,
             },
+            commit=commit,
         )
 
     @staticmethod
@@ -185,6 +188,8 @@ class ActivityLogger:
         user_id: int,
         task_id: int,
         task_title: str,
+        *,
+        commit: bool = True,
     ) -> ActivityLog:
         """Log task unarchiving."""
         return ActivityLogger.log_activity(
@@ -195,4 +200,5 @@ class ActivityLogger:
             entity_id=task_id,
             description=f"Unarchived task: {task_title}",
             activity_metadata={"task_title": task_title},
+            commit=commit,
         )

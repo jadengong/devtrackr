@@ -128,3 +128,80 @@ def test_task_creation_rolls_back_when_activity_insert_fails():
         tasks = client.get("/tasks", headers=headers)
         assert tasks.status_code == 200, tasks.text
         assert tasks.json()["items"] == []
+
+
+@pytest.mark.parametrize("operation", ["update", "unarchive"])
+def test_task_change_rolls_back_when_activity_insert_fails(operation):
+    assert engine.dialect.name == "postgresql"
+
+    def invalidate_activity_description(mapper, connection, activity):
+        activity.description = None
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        credentials = {
+            "email": f"{operation}-rollback-smoke@example.com",
+            "password": "rollback-smoke-password",
+        }
+        registration = client.post(
+            "/auth/register",
+            json={**credentials, "username": f"{operation}-rollback-smoke"},
+        )
+        assert registration.status_code == 201, registration.text
+
+        login = client.post("/auth/login", json=credentials)
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        created_task = client.post(
+            "/tasks", json={"title": "Original task title"}, headers=headers
+        )
+        assert created_task.status_code == 201, created_task.text
+        task_id = created_task.json()["id"]
+        task_url = f"/tasks/{task_id}"
+        archived = operation == "unarchive"
+        if archived:
+            response = client.delete(task_url, headers=headers)
+            assert response.status_code == 204, response.text
+
+        activity_before = client.get("/activity", headers=headers)
+        assert activity_before.status_code == 200, activity_before.text
+
+        method = "POST" if archived else "PATCH"
+        change_url = f"{task_url}/unarchive" if archived else task_url
+        payload = (
+            None
+            if archived
+            else {"title": "Updated task title", "due_date": "2030-01-01T12:00:00Z"}
+        )
+        event.listen(ActivityLog, "before_insert", invalidate_activity_description)
+        try:
+            response = client.request(method, change_url, json=payload, headers=headers)
+        finally:
+            event.remove(ActivityLog, "before_insert", invalidate_activity_description)
+        assert response.status_code == 500, response.text
+
+        activity_after = client.get("/activity", headers=headers)
+        assert activity_after.status_code == 200, activity_after.text
+        assert activity_after.json()["items"] == activity_before.json()["items"]
+
+        task_after = client.get(task_url, headers=headers)
+        assert task_after.status_code == 200, task_after.text
+        assert task_after.json()["title"] == "Original task title"
+        assert task_after.json()["is_archived"] is archived
+        assert task_after.json()["due_date"] is None
+
+        retry = client.request(method, change_url, json=payload, headers=headers)
+        assert retry.status_code == 200, retry.text
+        assert retry.json()["is_archived"] is False
+        if not archived:
+            assert retry.json()["title"] == payload["title"]
+            assert retry.json()["due_date"] == payload["due_date"]
+
+        activity = client.get("/activity", headers=headers)
+        assert activity.status_code == 200, activity.text
+        entries = activity.json()["items"]
+        assert len(entries) == len(activity_before.json()["items"]) + 1
+        assert entries[0]["entity_id"] == task_id
+        assert entries[0]["activity_type"] == (
+            "task_unarchived" if archived else "task_updated"
+        )
