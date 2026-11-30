@@ -22,6 +22,8 @@ class ActivityLogger:
         entity_id: int | None,
         description: str,
         activity_metadata: dict[str, Any] | None = None,
+        *,
+        commit: bool = True,
     ) -> ActivityLog:
         """
         Log an activity for a user.
@@ -34,6 +36,7 @@ class ActivityLogger:
             entity_id: ID of the affected entity
             description: Human-readable description of the activity
             activity_metadata: Additional data about the activity
+            commit: Commit immediately, or leave the entry pending for the caller
 
         Returns:
             The created ActivityLog instance
@@ -49,8 +52,9 @@ class ActivityLogger:
         )
 
         db.add(activity)
-        db.commit()
-        db.refresh(activity)
+        if commit:
+            db.commit()
+            db.refresh(activity)
 
         return activity
 
@@ -60,6 +64,8 @@ class ActivityLogger:
         user_id: int,
         task_id: int,
         task_title: str,
+        *,
+        commit: bool = True,
     ) -> ActivityLog:
         """Log task creation."""
         return ActivityLogger.log_activity(
@@ -70,6 +76,7 @@ class ActivityLogger:
             entity_id=task_id,
             description=f"Created task: {task_title}",
             activity_metadata={"task_title": task_title},
+            commit=commit,
         )
 
     @staticmethod
