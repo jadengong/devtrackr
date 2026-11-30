@@ -6,12 +6,6 @@ Provides configuration, database, security, and dependency helpers.
 
 from .config import Config
 from .database import Base, SessionLocal, engine
-from .dependencies import (
-    get_current_active_user,
-    get_current_user,
-    get_db,
-    get_user_task,
-)
 from .middleware import RequestTimingMiddleware, SecurityHeadersMiddleware
 from .security import (
     create_access_token,
@@ -35,9 +29,4 @@ __all__ = [
     "get_password_hash",
     "create_access_token",
     "verify_token",
-    # Dependencies
-    "get_db",
-    "get_current_user",
-    "get_current_active_user",
-    "get_user_task",
 ]
