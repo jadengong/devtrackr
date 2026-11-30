@@ -10,11 +10,12 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from .core.config import Config
 from .core.database import engine
@@ -258,13 +259,20 @@ def liveness_probe():
     return {"status": "ok"}
 
 
-# Readiness probe with simple uptime metric
-@app.get("/ready")
-def readiness_probe():
-    """Readiness probe for orchestrators; returns ready when the service can accept traffic."""
+@app.get("/ready", responses={503: {"description": "Database unavailable"}})
+def readiness_probe(response: Response):
+    """Report whether the API can reach its database."""
+    readiness = "ready"
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        response.status_code = 503
+        readiness = "not_ready"
+
     uptime_seconds = int((datetime.now(UTC) - START_TIME).total_seconds())
     return {
-        "status": "ready",
+        "status": readiness,
         "service": Config.API_TITLE,
         "uptime_seconds": uptime_seconds,
         "timestamp": datetime.now(UTC).isoformat(),
