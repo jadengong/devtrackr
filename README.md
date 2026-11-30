@@ -27,37 +27,25 @@ The goal was to keep it focused on the core functionality without all the extra 
 ## **Project Structure**
 
 ```
-devtrackr-repo/
-├── core/                    # Core application components
-│   ├── models.py           # SQLAlchemy ORM models
-│   ├── schemas.py          # Pydantic request/response models
-│   ├── db.py               # Database configuration
-│   └── deps.py             # Dependency injection
-├── config/                  # Configuration and middleware
-│   ├── config.py           # Application settings
-│   └── middleware.py       # Custom middleware
-├── routers/                 # API route handlers
-│   ├── auth.py             # Authentication endpoints
-│   ├── tasks.py            # Task management endpoints
-│   ├── time_tracking.py    # Time tracking endpoints
-│   ├── metrics.py          # Analytics endpoints
-│   └── activity.py         # Activity logging endpoints
-├── services/                # Business logic services
-│   └── activity_logger.py  # Activity logging service
-├── utils/                   # Utility functions
-│   ├── pagination.py       # Cursor-based pagination
-│   ├── search_utils.py     # Full-text search utilities
-│   └── utils.py            # General utilities
-├── tests/                   # Unit tests
-│   ├── test_tasks_api.py   # Task API tests
-│   └── test_time_tracking.py # Time tracking tests
-├── docs/                    # Documentation
-└── main.py                  # Application entry point
+devtrackr/
+├── src/
+│   ├── core/          # Configuration, database, security, and dependencies
+│   ├── models/        # SQLAlchemy database models
+│   ├── schemas/       # Pydantic request and response models
+│   ├── routes/        # FastAPI endpoints
+│   ├── services/      # Application logic such as activity logging
+│   ├── utils/         # Search and pagination helpers
+│   └── main.py        # FastAPI application
+├── alembic/          # PostgreSQL schema migrations
+├── scripts/          # Local setup scripts
+├── tests/            # pytest tests
+├── docs/             # Development documentation
+└── run.py            # Local entry point
 ```
 
 ## **Quick Start**
 
-If you're on Windows, the PowerShell setup script is the most straightforward way to get going.
+Run the setup commands from the repository root. Fresh database setup currently has a known Alembic import error and is missing the migration for the activity log table.
 
 ### **Prerequisites**
 - Python 3.11 or higher
@@ -71,16 +59,16 @@ The easiest way to get started is using our automated setup scripts:
 **On macOS/Linux:**
 ```bash
 # Make script executable (first time only)
-chmod +x setup.sh
+chmod +x scripts/setup.sh
 
 # Run setup script
-./setup.sh
+./scripts/setup.sh
 ```
 
 **On Windows (PowerShell):**
 ```powershell
 # Run setup script
-.\setup.ps1
+.\scripts\setup.ps1
 ```
 
 The setup script will automatically:
@@ -99,7 +87,7 @@ source venv/bin/activate  # macOS/Linux
 venv\Scripts\activate     # Windows
 
 # Start the server
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 ### **Manual Step-by-Step Setup**
@@ -108,8 +96,8 @@ If you prefer to set up manually or the automated script doesn't work for your e
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/yourusername/devtrackr-repo.git
-   cd devtrackr-repo
+   git clone https://github.com/jadengong/devtrackr.git
+   cd devtrackr
    ```
 
 2. **Start the PostgreSQL database**
@@ -137,6 +125,9 @@ If you prefer to set up manually or the automated script doesn't work for your e
    ```
 
 4. **Initialize the database**
+
+   Set `DATABASE_URL` in a root `.env` file using the PostgreSQL example below so the API and Alembic use the same database.
+
    ```bash
    # Run database migrations
    python -m alembic upgrade head
@@ -145,7 +136,7 @@ If you prefer to set up manually or the automated script doesn't work for your e
 5. **Start the FastAPI application**
    ```bash
    # Start the development server
-   uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+   python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --reload
    ```
 
 6. **Access the API**
@@ -173,7 +164,7 @@ If you prefer to set up manually or the automated script doesn't work for your e
 
 ### **Environment Variables**
 
-The application uses the following environment variables (with defaults):
+Example development settings for the PostgreSQL service in Docker Compose:
 
 ```bash
 # Database Configuration
@@ -247,11 +238,11 @@ Here's a simple example of how a developer would use DevTrackr throughout their 
 ### **During Work: Time Tracking**
 
 3. **Start Timer** - Begin tracking time on a task
-   - `POST /time-tracking/start` - Start a timer for a specific task
+   - `POST /time/start` - Start a timer for a specific task
    - Work on the task...
 
 4. **Stop Timer** - Finish working on the task
-   - `POST /time-tracking/stop` - Stop the active timer
+   - `POST /time/stop/{time_entry_id}` - Stop the timer using the ID returned by the start endpoint
    - Time is automatically calculated and recorded
 
 5. **Update Task Status** - Mark progress
@@ -268,7 +259,7 @@ Here's a simple example of how a developer would use DevTrackr throughout their 
 
 7. **Check Analytics** - Review productivity
    - `GET /metrics/summary` - Task statistics by status, priority, category
-   - `GET /time-tracking/summary` - Time tracking summary with breakdowns
+   - `GET /time/summary` - Time tracking summary with breakdowns
    - `GET /activity` - View activity log of all actions
 
 ### **Try It Out**
@@ -298,11 +289,11 @@ This workflow demonstrates how DevTrackr helps you: organize tasks → track tim
 - `POST /tasks/{task_id}/unarchive` - Unarchive task
 
 ### **Time Tracking**
-- `POST /time-tracking/start` - Start timer for task
-- `POST /time-tracking/stop` - Stop active timer
-- `GET /time-tracking/active` - Get active timer
-- `GET /time-tracking/entries` - List time entries
-- `GET /time-tracking/summary` - Time tracking summary
+- `POST /time/start` - Start timer for task
+- `POST /time/stop/{time_entry_id}` - Stop an active timer
+- `GET /time/active` - Get active timer
+- `GET /time/entries` - List time entries
+- `GET /time/summary` - Time tracking summary
 
 ### **Analytics**
 - `GET /metrics/summary` - Task summary statistics
