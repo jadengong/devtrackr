@@ -17,8 +17,11 @@ from ..schemas import (
     TaskSearchResponse,
     TaskUpdate,
 )
-from ..services.activity_logger import ActivityLogger
-from ..services.task_creation import create_task_with_activity
+from ..services.task_writes import (
+    create_task_with_activity,
+    unarchive_task_with_activity,
+    update_task_with_activity,
+)
 from ..utils.pagination import create_task_cursor, get_pagination_params
 from ..utils.search_utils import (
     build_search_query,
@@ -269,39 +272,10 @@ def update_task(
     payload: TaskUpdate,
     task: Task = Depends(get_user_task),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
 ):
     """Update a task (must belong to current user)."""
 
-    updates = payload.model_dump(exclude_unset=True)
-    if "status" in updates and updates["status"] is not None:
-        updates["status"] = TaskStatus(updates["status"])
-    if "priority" in updates and updates["priority"] is not None:
-        updates["priority"] = TaskPriority(updates["priority"])
-
-    # Track changes for activity logging
-    changes = {}
-    for field, value in updates.items():
-        old_value = getattr(task, field, None)
-        setattr(task, field, value)
-        if old_value != value:
-            changes[field] = {"old": old_value, "new": value}
-
-    db.add(task)
-    db.commit()
-    db.refresh(task)
-
-    # Log activity if there were changes
-    if changes:
-        ActivityLogger.log_task_updated(
-            db=db,
-            user_id=current_user.id,
-            task_id=task.id,
-            task_title=task.title,
-            changes=changes,
-        )
-
-    return task
+    return update_task_with_activity(db, task, payload)
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -325,27 +299,13 @@ def delete_task(
 def unarchive_task(
     task: Task = Depends(get_user_task),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
 ):
     """Unarchive a task (must belong to current user)."""
 
     if not task.is_archived:
         raise HTTPException(status_code=400, detail="Task is not archived")
 
-    task.is_archived = False
-    db.add(task)
-    db.commit()
-    db.refresh(task)
-
-    # Log activity
-    ActivityLogger.log_task_unarchived(
-        db=db,
-        user_id=current_user.id,
-        task_id=task.id,
-        task_title=task.title,
-    )
-
-    return task
+    return unarchive_task_with_activity(db, task)
 
 
 @router.post("/{task_id}/start-timer")
