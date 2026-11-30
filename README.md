@@ -45,7 +45,7 @@ devtrackr/
 
 ## **Quick Start**
 
-Run the setup commands from the repository root. Fresh database setup currently has a known Alembic import error and is missing the migration for the activity log table.
+Run the setup commands from the repository root. Fresh database setup is currently missing the migration for the activity log table.
 
 ### **Prerequisites**
 - Python 3.11 or higher
