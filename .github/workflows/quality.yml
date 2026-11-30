@@ -70,10 +70,40 @@ jobs:
           name: codecov-umbrella
           fail_ci_if_error: false
 
+  postgres-smoke:
+    name: PostgreSQL Migration Smoke Test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: devtrackr
+          POSTGRES_PASSWORD: devtrackr
+          POSTGRES_DB: devtrackr_smoke
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U devtrackr -d devtrackr_smoke"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg2://devtrackr:devtrackr@localhost:5432/devtrackr_smoke
+      RUN_POSTGRES_SMOKE_TEST: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      - uses: astral-sh/setup-uv@v4
+      - run: uv sync --locked --extra test
+      - run: uv run --no-sync alembic upgrade head
+      - run: uv run --no-sync --with httpx==0.28.1 pytest tests/test_postgres_migrations.py --no-cov
+
   build:
     name: Build & Package
     runs-on: ubuntu-latest
-    needs: [quality, test]
+    needs: [quality, test, postgres-smoke]
 
     steps:
       - name: Checkout code

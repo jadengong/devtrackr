@@ -45,7 +45,7 @@ devtrackr/
 
 ## **Quick Start**
 
-Run the setup commands from the repository root. Fresh database setup is currently missing the migration for the activity log table.
+Run the setup commands from the repository root.
 
 ### **Prerequisites**
 - Python 3.11 or higher
