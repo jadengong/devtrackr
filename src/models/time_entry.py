@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -23,6 +24,8 @@ from .base import TimeEntryStatus
 if TYPE_CHECKING:
     from .task import Task
     from .user import User
+
+ACTIVE_TIMER_OWNER_INDEX = "uq_time_entries_active_owner"
 
 
 class TimeEntry(Base):
@@ -73,6 +76,13 @@ class TimeEntry(Base):
     )
 
     __table_args__ = (
+        Index(
+            ACTIVE_TIMER_OWNER_INDEX,
+            "owner_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+            sqlite_where=text("status = 'active'"),
+        ),
         Index("ix_time_entries_owner_status", "owner_id", "status"),
         Index("ix_time_entries_task_start", "task_id", "start_time"),
         Index("ix_time_entries_owner_date", "owner_id", "start_time"),

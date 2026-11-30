@@ -1,6 +1,8 @@
 """Smoke test for the API against a freshly migrated PostgreSQL database."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,7 +10,7 @@ from sqlalchemy import event
 
 from src.core.database import engine
 from src.main import app
-from src.models import ActivityLog
+from src.models import ActivityLog, TimeEntry
 
 pytestmark = [
     pytest.mark.integration,
@@ -205,3 +207,69 @@ def test_task_change_rolls_back_when_activity_insert_fails(operation):
         assert entries[0]["activity_type"] == (
             "task_unarchived" if archived else "task_updated"
         )
+
+
+def test_concurrent_timer_starts_allow_one_active_timer():
+    assert engine.dialect.name == "postgresql"
+
+    before_insert = Barrier(2, timeout=10)
+
+    def synchronize_inserts(mapper, connection, time_entry):
+        before_insert.wait()
+
+    with TestClient(app) as client:
+        credentials = {
+            "email": "timer-race-smoke@example.com",
+            "password": "timer-race-smoke-password",
+        }
+        registration = client.post(
+            "/auth/register", json={**credentials, "username": "timer-race-smoke"}
+        )
+        assert registration.status_code == 201, registration.text
+
+        login = client.post("/auth/login", json=credentials)
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        first_task = client.post(
+            "/tasks", json={"title": "First timer"}, headers=headers
+        )
+        assert first_task.status_code == 201, first_task.text
+        second_task = client.post(
+            "/tasks", json={"title": "Second timer"}, headers=headers
+        )
+        assert second_task.status_code == 201, second_task.text
+
+        event.listen(TimeEntry, "before_insert", synchronize_inserts)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                modern = executor.submit(
+                    client.post,
+                    "/time/start",
+                    json={"task_id": first_task.json()["id"]},
+                    headers=headers,
+                )
+                legacy = executor.submit(
+                    client.post,
+                    f"/tasks/{second_task.json()['id']}/start-timer",
+                    headers=headers,
+                )
+                modern_response = modern.result()
+                legacy_response = legacy.result()
+        finally:
+            event.remove(TimeEntry, "before_insert", synchronize_inserts)
+
+        statuses = (modern_response.status_code, legacy_response.status_code)
+        assert statuses in {(201, 400), (400, 200)}, (
+            modern_response.text,
+            legacy_response.text,
+        )
+        winner = (
+            modern_response if modern_response.status_code == 201 else legacy_response
+        )
+        loser = legacy_response if winner is modern_response else modern_response
+        assert "already have an active timer" in loser.text
+
+        active = client.get("/time/active", headers=headers)
+        assert active.status_code == 200, active.text
+        assert active.json()["time_entry_id"] == winner.json()["id"]
