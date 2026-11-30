@@ -2,6 +2,15 @@
 
 DevTrackr is a local task-management API for solo developers. Create and organize tasks, search them with PostgreSQL full-text search, track time, and review your activity and productivity metrics. The project uses FastAPI, SQLAlchemy, PostgreSQL, and Alembic. Swagger UI gives you a way to try the API from your browser.
 
+I built DevTrackr to document what I learned about building and maintaining a backend. Along the way, I practiced:
+- File structure - separating API routes, request and response schemas, database models, and business logic so each part has a clear responsibility.
+- Database migrations - using Alembic to version schema changes and verifying that a fresh PostgreSQL database can apply them from scratch.
+- Transactions - saving a task change and its activity entry together, so a failed activity write rolls back the task change too.
+- Concurrency - using a database constraint to enforce one active timer per user, even when two requests arrive at the same time.
+- Authentication and data isolation - making sure users can only access their own records and that counts don’t reveal another user’s activity.
+- Docker and service health - running PostgreSQL with Docker Compose and using /live and /ready to see how the API behaves during a database outage.
+- Testing and CI - using SQLite for fast feedback and PostgreSQL integration tests for behavior that depends on the real database.
+
 ## Quick start
 
 Install Git, [uv](https://docs.astral.sh/uv/getting-started/installation/), Python 3.11 or newer, and Docker with Compose. On Windows, start Docker Desktop in Linux container mode and wait for `docker version` to show a **Server** section.
@@ -55,14 +64,6 @@ Swagger also lists endpoints for filtering, archiving, restoring tasks, and view
 | [`alembic/`](alembic/) and [`tests/`](tests/) | Version database changes and verify behavior through the API. |
 
 Keeping HTTP handling, data validation, and transaction logic separate makes a change easier to trace and test. For example, the task route accepts the request and checks the user, while the task service coordinates what gets saved.
-
-## What we learned
-
-- **Use a transaction when two writes must agree.** Task creation, updates, and unarchive save the task change and its activity entry together. A regression test forces the activity insert to fail and checks that the task change rolls back. This prevents a failed response from leaving a task change behind.
-- **Let the database enforce rules that must hold under concurrency.** Two timer requests can both pass an application-level check before either saves. A PostgreSQL partial unique index enforces one active timer per user. The integration test starts two requests together and verifies that only one succeeds.
-- **Scope both records and counts to the signed-in user.** The activity feed and its optional total each have an isolation test. A count can reveal another user's activity even when their records are hidden.
-- **Separate readiness from liveness.** `/live` shows whether the API process can respond. `/ready` checks database connectivity and returns HTTP 503 if PostgreSQL is unreachable. A load balancer can use readiness to decide when to send traffic. In local development, Compose runs PostgreSQL and Uvicorn runs separately, so you can observe both probes while stopping and restarting `db`. The Docker volume keeps your data between container restarts.
-- **Test database-specific behavior on the real database.** GitHub Actions runs fast SQLite tests alongside a fresh PostgreSQL migration and smoke suite for search, transactions, and concurrent timer starts. Migration validation uses locked dependencies and runs on migration-related pull requests.
 
 ## Development checks
 
