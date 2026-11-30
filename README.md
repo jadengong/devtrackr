@@ -1,475 +1,94 @@
 # DevTrackr API
 
-A lightweight, self-hosted task management API built with FastAPI. Handles user auth, search, time tracking, and some basic analytics. This README is intended primarily for local development and personal productivity workflows.
+DevTrackr is a local task-management API for solo developers. Create and organize tasks, search them with PostgreSQL full-text search, track time, and review your activity and productivity metrics. The project uses FastAPI, SQLAlchemy, PostgreSQL, and Alembic. Swagger UI gives you a way to try the API from your browser.
 
-> **Note**: This is a **localhost-only development project**. It's designed to run locally for personal use and development purposes.
+## Quick start
 
-I was getting tired of juggling multiple task management tools that either had too many features I didn't need or were missing the ones I actually wanted. Most of them felt overcomplicated for simple project tracking, and the APIs were either non-existent or a pain to work with.
+Install Git, [uv](https://docs.astral.sh/uv/getting-started/installation/), Python 3.11 or newer, and Docker with Compose. On Windows, start Docker Desktop in Linux container mode and wait for `docker version` to show a **Server** section.
 
-So I built DevTrackr to scratch my own itch - a simple API that does the basics really well. I wanted something that could handle:
-- Quick task creation and updates
-- Decent search without being overengineered
-- Time tracking that actually works
-- A way to see what I've been working on
+From the repository root, run these commands in PowerShell, Bash, or Zsh:
 
-The goal was to keep it focused on the core functionality without all the extra fuss that comes with enterprise task management tools.
-
-## **Architecture**
-
-- **Backend**: FastAPI with SQLAlchemy ORM
-- **Database**: PostgreSQL with Alembic migrations
-- **Authentication**: JWT-based user authentication
-- **Containerization**: Docker with health checks
-- **CI/CD**: GitHub Actions workflows
-- **Testing**: pytest with coverage reporting
-- **Code Quality**: Black, flake8, mypy, bandit, safety
-
-## **Project Structure**
-
-```
-devtrackr/
-├── src/
-│   ├── core/          # Configuration, database, security, and dependencies
-│   ├── models/        # SQLAlchemy database models
-│   ├── schemas/       # Pydantic request and response models
-│   ├── routes/        # FastAPI endpoints
-│   ├── services/      # Application logic such as activity logging
-│   ├── utils/         # Search and pagination helpers
-│   └── main.py        # FastAPI application
-├── alembic/          # PostgreSQL schema migrations
-├── scripts/          # Local setup scripts
-├── tests/            # pytest tests
-├── docs/             # Development documentation
-└── run.py            # Local entry point
+```sh
+uv sync --locked --all-extras
+docker compose up -d --wait db
 ```
 
-## **Quick Start**
+Add this line to a `.env` file in the repository root. These are the local credentials from [Docker Compose](docker-compose.yml).
 
-Run the setup commands from the repository root.
-
-### **Prerequisites**
-- Python 3.11 or higher
-- Docker and Docker Compose (for database)
-- Git
-
-### **Automated Setup**
-
-The easiest way to get started is using our automated setup scripts:
-
-**On macOS/Linux:**
-```bash
-# Make script executable (first time only)
-chmod +x scripts/setup.sh
-
-# Run setup script
-./scripts/setup.sh
+```dotenv
+DATABASE_URL=postgresql+psycopg2://dev:dev@127.0.0.1:5432/devtrackr
 ```
 
-**On Windows (PowerShell):**
+Apply migrations and start the API:
+
+```sh
+uv run --no-sync alembic upgrade head
+uv run --no-sync uvicorn src.main:app --env-file .env --host 127.0.0.1 --port 8000
+```
+
+Open [Swagger UI](http://127.0.0.1:8000/docs). [`/ready`](http://127.0.0.1:8000/ready) should return HTTP 200 once the API can reach PostgreSQL.
+
+If Compose cannot find the Docker Desktop Linux engine pipe, check that Docker Desktop is running and retry `docker version`. Use `docker compose ps db` to check PostgreSQL's health. In PowerShell, use `curl.exe -i http://127.0.0.1:8000/ready` to see the HTTP status.
+
+## Five-minute Swagger demo
+
+For each endpoint, expand it, click **Try it out**, fill in the fields, and click **Execute**.
+
+1. **Register.** Send `{"email":"demo@example.com","username":"demo","password":"LocalDemo123!"}` to `POST /auth/register`. Use a fresh email and username if that account already exists, or sign in to the existing account.
+2. **Sign in.** Send the same email and password to `POST /auth/login`. Copy the `access_token`, click **Authorize**, and paste only the token. Swagger adds the `Bearer` prefix. Call `GET /auth/me` to confirm the account.
+3. **Create a task.** Send `{"title":"Try DevTrackr","estimated_minutes":15}` to `POST /tasks`. Save the returned task ID.
+4. **Track time.** Send `{"task_id":1}` to `POST /time/start`, using your task ID in place of `1`. Check `GET /time/active`. Stop the timer with `POST /time/stop/{time_entry_id}`, using the ID returned by the start request. Use `{}` if Swagger shows a request body.
+5. **Review the result.** Call `GET /time/entries` to see the saved time entry and `GET /activity` to find the task creation event. Try `GET /tasks/search` with `q=devtrackr` to find the task.
+
+Swagger also lists endpoints for filtering, archiving, restoring tasks, and viewing metrics.
+
+## Backend structure
+
+| Path | Responsibility |
+| --- | --- |
+| [`src/main.py`](src/main.py) | Assemble the FastAPI app, register routers and middleware, and expose service probes. |
+| [`src/routes/`](src/routes/) | Handle HTTP requests and responses and apply authentication and ownership dependencies. |
+| [`src/schemas/`](src/schemas/) | Define and validate request and response data with Pydantic. |
+| [`src/models/`](src/models/) | Map database tables and constraints with SQLAlchemy. |
+| [`src/services/`](src/services/) | Coordinate application operations, including task writes and their activity entries. |
+| [`src/core/`](src/core/) | Hold configuration, database sessions, authentication, and shared dependencies. |
+| [`alembic/`](alembic/) and [`tests/`](tests/) | Version database changes and verify behavior through the API. |
+
+Keeping HTTP handling, data validation, and transaction logic separate makes a change easier to trace and test. For example, the task route accepts the request and checks the user, while the task service coordinates what gets saved.
+
+## What we learned
+
+- **Use a transaction when two writes must agree.** Task creation, updates, and unarchive save the task change and its activity entry together. A regression test forces the activity insert to fail and checks that the task change rolls back. This prevents a failed response from leaving a task change behind.
+- **Let the database enforce rules that must hold under concurrency.** Two timer requests can both pass an application-level check before either saves. A PostgreSQL partial unique index enforces one active timer per user. The integration test starts two requests together and verifies that only one succeeds.
+- **Scope both records and counts to the signed-in user.** The activity feed and its optional total each have an isolation test. A count can reveal another user's activity even when their records are hidden.
+- **Separate readiness from liveness.** `/live` shows whether the API process can respond. `/ready` checks database connectivity and returns HTTP 503 if PostgreSQL is unreachable. A load balancer can use readiness to decide when to send traffic. In local development, Compose runs PostgreSQL and Uvicorn runs separately, so you can observe both probes while stopping and restarting `db`. The Docker volume keeps your data between container restarts.
+- **Test database-specific behavior on the real database.** GitHub Actions runs fast SQLite tests alongside a fresh PostgreSQL migration and smoke suite for search, transactions, and concurrent timer starts. Migration validation uses locked dependencies and runs on migration-related pull requests.
+
+## Development checks
+
+Run Ruff with the development dependencies installed:
+
+```sh
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+```
+
+For the SQLite test suite, set both database URLs before running pytest. In PowerShell:
+
 ```powershell
-# Run setup script
-.\scripts\setup.ps1
+$env:DATABASE_URL = "sqlite:///:memory:"
+$env:TEST_DATABASE_URL = "sqlite:///:memory:"
+uv run --no-sync pytest
 ```
 
-The setup script will automatically:
-- ✅ Check all prerequisites (Python, Docker, etc.)
-- ✅ Create and activate a virtual environment
-- ✅ Install all dependencies
-- ✅ Start the PostgreSQL database
-- ✅ Run database migrations
-- ✅ Verify the API is working
-
-After the script completes, you can start the development server:
-```bash
-# Activate virtual environment (if not already active)
-source venv/bin/activate  # macOS/Linux
-# or
-venv\Scripts\activate     # Windows
-
-# Start the server
-python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-### **Manual Step-by-Step Setup**
-
-If you prefer to set up manually or the automated script doesn't work for your environment:
-
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/jadengong/devtrackr.git
-   cd devtrackr
-   ```
-
-2. **Start the PostgreSQL database**
-   ```bash
-   # Start PostgreSQL using Docker Compose
-   docker-compose up -d db
-
-   # Verify database is running
-   docker ps
-   ```
-
-3. **Set up Python environment**
-   ```bash
-   # Create virtual environment (recommended)
-   python -m venv venv
-
-   # Activate virtual environment
-   # On Windows:
-   venv\Scripts\activate
-   # On macOS/Linux:
-   source venv/bin/activate
-
-   # Install dependencies
-   pip install -r requirements.txt
-   ```
-
-4. **Initialize the database**
-
-   Set `DATABASE_URL` in a root `.env` file using the PostgreSQL example below so the API and Alembic use the same database.
-
-   ```bash
-   # Run database migrations
-   python -m alembic upgrade head
-   ```
-
-5. **Start the FastAPI application**
-   ```bash
-   # Start the development server
-   python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --reload
-   ```
-
-6. **Access the API**
-   - **API Documentation (Swagger UI)**: http://localhost:8000/docs
-   - **Alternative API Docs (ReDoc)**: http://localhost:8000/redoc
-   - **Health Check**: http://localhost:8000/health
-   - **Root Endpoint**: http://localhost:8000/
-
-   Verify everything is working by visiting the health check endpoint or opening the Swagger UI.
-
-### **Troubleshooting**
-
-**Setup Script Issues:**
-- If the setup script fails, check the error messages for specific issues
-- Ensure Docker Desktop is running before running the setup script
-- On Windows, you may need to run PowerShell as Administrator for some operations
-- If you encounter permission errors, try running the script with appropriate permissions
-
-**Common Issues:**
-- **Database connection issues**: Check Docker is running and the database container is healthy
-- **Port already in use**: Change the port with `--port 8001` or stop the service using port 8000
-- **Migration errors**: Check that the database is running and accessible. If you see `pg_trgm` extension errors, ensure the migration includes the extension creation (see `alembic/versions/add_fulltext_search_index.py`)
-- **Import errors**: Check that all dependencies are installed with `pip install -r requirements.txt`
-- **Python version**: Ensure you have Python 3.11 or higher installed
-
-### **Environment Variables**
-
-Example development settings for the PostgreSQL service in Docker Compose:
+In Bash or Zsh:
 
 ```bash
-# Database Configuration
-DATABASE_URL=postgresql+psycopg2://dev:dev@localhost:5432/devtrackr
-POSTGRES_USER=dev
-POSTGRES_PASSWORD=dev
-POSTGRES_DB=devtrackr
-POSTGRES_HOST=localhost
-POSTGRES_PORT=5432
-
-# JWT Configuration
-SECRET_KEY=your-secret-key-here
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-
-# Testing
-TEST_DATABASE_URL=sqlite:///:memory:
+DATABASE_URL=sqlite:///:memory: TEST_DATABASE_URL=sqlite:///:memory: uv run --no-sync pytest
 ```
 
-## **Testing**
+The PostgreSQL smoke suite uses a separate, empty database. Create one in the `db` container, set `DATABASE_URL` to point to it, and run `uv run --no-sync alembic upgrade head`. With `RUN_POSTGRES_SMOKE_TEST=1` set, run `uv run --no-sync pytest tests/test_postgres_migrations.py --no-cov`. Drop that database after the run.
 
-### **Unit Tests**
-Run the comprehensive test suite:
-```bash
-# Run all unit tests
-python -m pytest
+## License
 
-# Run tests with coverage
-python -m pytest --cov=.
-
-# Run specific test file
-python -m pytest tests/test_tasks_api.py -v
-```
-
-## **Features**
-
-### **Core Functionality**
-- **Task Management**: Full CRUD operations with priorities, categories, and status tracking
-- **User Authentication**: JWT-based secure authentication with registration and login
-- **Time Tracking**: Estimate and track actual time spent with detailed analytics
-- **Activity Logging**: Comprehensive audit trail for all user actions
-
-### **Advanced Features**
-- **Full-Text Search**: PostgreSQL-powered search with relevance ranking and suggestions
-- **Cursor-Based Pagination**: Efficient pagination for large datasets
-- **Advanced Filtering**: Filter by status, category, priority, and date ranges
-- **Analytics & Metrics**: Comprehensive productivity insights and reporting
-- **Task Archiving**: Soft delete functionality for data retention
-
-### **Developer Experience**
-- **Auto-generated Documentation**: Interactive API docs with Swagger UI and ReDoc
-- **Type Safety**: Full type hints with Pydantic models and SQLAlchemy ORM
-- **Code Quality**: Automated formatting, linting, and security scanning
-- **Comprehensive Testing**: Unit tests with coverage reporting
-- **Docker Support**: Easy deployment with Docker and Docker Compose
-
-## **Use Case: End-to-End Workflow**
-
-Here's a simple example of how a developer would use DevTrackr throughout their day:
-
-### **Morning: Setup & Planning**
-
-1. **Register/Login** - Create an account or log in to get a JWT token
-   - `POST /auth/register` or `POST /auth/login`
-   - Save the `access_token` for authenticated requests
-
-2. **Create Tasks** - Add tasks for the day
-   - `POST /tasks` - Create tasks with title, description, category, priority, and estimated time
-   - Example: "Implement user authentication endpoint" (high priority, 180 minutes)
-
-### **During Work: Time Tracking**
-
-3. **Start Timer** - Begin tracking time on a task
-   - `POST /time/start` - Start a timer for a specific task
-   - Work on the task...
-
-4. **Stop Timer** - Finish working on the task
-   - `POST /time/stop/{time_entry_id}` - Stop the timer using the ID returned by the start endpoint
-   - Time is automatically calculated and recorded
-
-5. **Update Task Status** - Mark progress
-   - `PATCH /tasks/{task_id}` - Update status (todo → in_progress → done)
-   - Update actual time spent if needed
-
-### **Throughout the Day: Finding Tasks**
-
-6. **Search Tasks** - Find what you need
-   - `GET /tasks/search?q=authentication` - Full-text search
-   - `GET /tasks?priority=high&status=todo` - Filter by status and priority
-
-### **End of Day: Review**
-
-7. **Check Analytics** - Review productivity
-   - `GET /metrics/summary` - Task statistics by status, priority, category
-   - `GET /time/summary` - Time tracking summary with breakdowns
-   - `GET /activity` - View activity log of all actions
-
-### **Try It Out**
-
-The easiest way to explore this workflow is through the interactive API documentation:
-- Open **Swagger UI** at http://localhost:8000/docs
-- Click the **"Authorize"** button to add your JWT token (after logging in)
-- Try the endpoints directly in your browser
-- All endpoints include example requests and responses
-
-This workflow demonstrates how DevTrackr helps you: organize tasks → track time → monitor progress → analyze productivity.
-
-## **API Endpoints**
-
-### **Authentication**
-- `POST /auth/register` - User registration
-- `POST /auth/login` - User login
-- `GET /auth/me` - Get current user
-
-### **Tasks**
-- `GET /tasks` - List user's tasks (with pagination and filtering)
-- `GET /tasks/search` - Full-text search across tasks
-- `POST /tasks` - Create new task
-- `GET /tasks/{task_id}` - Get specific task
-- `PATCH /tasks/{task_id}` - Update task
-- `DELETE /tasks/{task_id}` - Delete task
-- `POST /tasks/{task_id}/unarchive` - Unarchive task
-
-### **Time Tracking**
-- `POST /time/start` - Start timer for task
-- `POST /time/stop/{time_entry_id}` - Stop an active timer
-- `GET /time/active` - Get active timer
-- `GET /time/entries` - List time entries
-- `GET /time/summary` - Time tracking summary
-
-### **Analytics**
-- `GET /metrics/summary` - Task summary statistics
-- `GET /metrics/categories` - Category breakdown
-- `GET /metrics/weekly` - Weekly statistics
-- `GET /metrics/time-efficiency` - Time tracking metrics
-- `GET /metrics/productivity-trends` - Productivity trends
-
-### **Activity Logging**
-- `GET /activity` - Get user activity log
-
-### **Health**
-- `GET /health` - API health status
-
-## **Search Examples**
-
-DevTrackr includes powerful full-text search capabilities:
-
-```bash
-# Basic search
-GET /tasks/search?q=API documentation
-
-# Search with filters
-GET /tasks/search?q=review&status=todo&priority=high
-
-# Search with date filters
-GET /tasks/search?q=deadline&due_after=2024-01-01&due_before=2024-12-31
-
-# Search with suggestions
-GET /tasks/search?q=doc&include_suggestions=true
-```
-
-**Search Features:**
-- **Relevance ranking** - Most relevant results first
-- **Advanced filtering** - Combine search with status, category, priority filters
-- **Search suggestions** - Get suggestions based on existing content
-- **Performance optimized** - Uses PostgreSQL GIN indexes
-- **Query normalization** - Handles special characters automatically
-
-## **Docker**
-
-### **Development with Docker Compose (Recommended)**
-
-The easiest way to run the entire application stack:
-
-```bash
-# Start both database and application
-docker-compose up
-
-# Or run in background
-docker-compose up -d
-
-# View logs
-docker-compose logs -f
-
-# Stop all services
-docker-compose down
-```
-
-### **Docker Build (Local Development)**
-
-Build and run the application container locally:
-
-```bash
-# Build the application image
-docker build -t devtrackr .
-
-# Run the container
-docker run -d -p 8000:8000 --name devtrackr-api devtrackr
-
-# Check health
-curl http://localhost:8000/health
-
-# View logs
-docker logs devtrackr-api
-
-# Stop container
-docker stop devtrackr-api
-```
-
-> **Note**: This Docker setup is for local development only. The application is designed to run on localhost.
-
-## **CI/CD Pipeline**
-
-The project includes automated workflows for:
-
-1. **Code Quality** (`.github/workflows/quality.yml`)
-   - Formatting with Black
-   - Linting with flake8
-   - Type checking with mypy
-   - Security scanning with bandit
-   - Dependency vulnerability checks with safety
-
-2. **Database Migrations** (`.github/workflows/migrations.yml`)
-   - Migration validation
-   - History tracking
-   - Backup creation
-
-3. **Deployment** (`.github/workflows/deploy.yml`)
-   - Multi-environment deployment
-   - Health checks
-   - Rollback capabilities
-
-## **Development**
-
-### **Code Quality**
-Ruff is a fast Python linter + formatter; feel free to use it in place of flake8/Black.
-
-```bash
-# Format code with Black (or Ruff)
-python -m black .
-# or
-python -m ruff format .
-
-# Check linting
-python -m flake8 .
-# or
-python -m ruff check .
-
-# Type checking
-python -m mypy .
-
-# Security scan
-python -m bandit -r .
-```
-
-### **Database Migrations**
-```bash
-# Create new migration
-python -m alembic revision --autogenerate -m "description"
-
-# Apply migrations
-python -m alembic upgrade head
-
-# Rollback migration
-python -m alembic downgrade -1
-```
-
-## **Documentation**
-
-- **API Documentation**: Auto-generated at `/docs` and `/redoc`
-- **Development Guide**: `docs/DEVELOPMENT.md`
-
-## **Contributing**
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Run tests and quality checks
-5. Submit a pull request
-
-### **Development Workflow**
-```bash
-# Install development dependencies
-pip install -r requirements.txt
-
-# Run tests
-python -m pytest
-
-# Format code
-python -m black .
-# or
-python -m ruff format .
-
-# Check code quality
-python -m flake8 .
-# or
-python -m ruff check .
-```
-
-These commands are intended to be run from the project root with your virtual environment activated.
-
-## **License**
-
-This project is licensed under the MIT License.
-
----
-
-**DevTrackr** - A comprehensive, production-ready task management API built with modern Python technologies, tailored for solo developers and small teams.
+MIT
