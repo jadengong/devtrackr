@@ -7,12 +7,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 COPY --from=uv /uv /usr/local/bin/uv
-COPY pyproject.toml uv.lock ./
+COPY --chmod=644 pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
-COPY src/ src/
-COPY alembic/ alembic/
-COPY alembic.ini ./
+COPY --chmod=u=rwX,go=rX src/ src/
+COPY --chmod=u=rwX,go=rX alembic/ alembic/
+COPY --chmod=644 alembic.ini ./
 
 RUN useradd --no-create-home appuser
 USER appuser

@@ -1,34 +1,31 @@
 name: Publish DevTrackr container
 
 on:
-  push:
-    branches: [publish-devtrackr-5d4ee2b]
+  workflow_dispatch:
 
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     env:
       IMAGE: ghcr.io/jadengong/devtrackr
-      SOURCE_REVISION: 5d4ee2b7d159af35ee94a8b3c9d09c9f419586e7
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
       - name: Build image
         run: |
-          git diff --exit-code "$SOURCE_REVISION" -- src alembic alembic.ini pyproject.toml uv.lock
           docker build --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
-            --label "org.opencontainers.image.revision=$SOURCE_REVISION" \
-            -t "$IMAGE:sha-${SOURCE_REVISION:0:7}" .
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:sha-${GITHUB_SHA:0:7}" .
       - name: Smoke test image
         run: |
-          container=$(docker run -d --network none -e DATABASE_URL=sqlite:///:memory: "$IMAGE:sha-${SOURCE_REVISION:0:7}")
+          container=$(docker run -d --network none -e DATABASE_URL=sqlite:///:memory: "$IMAGE:sha-${GITHUB_SHA:0:7}")
           trap 'docker rm -f "$container" >/dev/null' EXIT
           for attempt in {1..20}; do
             if docker exec "$container" python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=2).close()"; then
+              docker exec "$container" alembic heads
               exit 0
             fi
             sleep 1
@@ -42,6 +39,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish package
         run: |
-          docker tag "$IMAGE:sha-${SOURCE_REVISION:0:7}" "$IMAGE:main"
-          docker push "$IMAGE:sha-${SOURCE_REVISION:0:7}"
+          docker tag "$IMAGE:sha-${GITHUB_SHA:0:7}" "$IMAGE:main"
+          docker push "$IMAGE:sha-${GITHUB_SHA:0:7}"
           docker push "$IMAGE:main"
