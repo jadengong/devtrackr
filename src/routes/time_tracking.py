@@ -3,11 +3,14 @@
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from psycopg2.errors import UniqueViolation
 from sqlalchemy import and_, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..core.dependencies import get_current_active_user, get_db
 from ..models import Task, TimeEntry, TimeEntryStatus, User
+from ..models.time_entry import ACTIVE_TIMER_OWNER_INDEX
 from ..schemas import (
     ActiveTimer,
     TimeEntryOut,
@@ -64,7 +67,18 @@ def start_timer(
     )
 
     db.add(time_entry)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        if (
+            isinstance(error.orig, UniqueViolation)
+            and error.orig.diag.constraint_name == ACTIVE_TIMER_OWNER_INDEX
+        ):
+            raise HTTPException(
+                status_code=400, detail="You already have an active timer"
+            ) from error
+        raise
     db.refresh(time_entry)
     return time_entry
 
